@@ -17,9 +17,9 @@ with tempfile.TemporaryDirectory() as tmp:
         p.write_bytes(bytes(range(256))*4800 if n!='空文件' else b'')
     w.path.setText(str(src))
     w.kind.setCurrentIndex(2)
-    w.priority.setText('3MiB,2.5MiB')
-    w.reserve.setText('1MiB')
-    w.worker.args=(str(src),w.priority.text(),'smart',1048576,tuple(gui.MODES),2,False,False)
+    w.priority.setText('4MiB,3.5MiB')
+    w.reserve.clear()
+    w.worker.args=(str(src),w.priority.text(),'smart',None,tuple(gui.MODES),2,False,False)
     w.show_results(gui.calculate(*w.worker.args))
     rows=w.tabs.widget(0).rows
     dlg=iso.IsoDialog(w,rows)
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     dlg.model.setData(idx,'归档/新文件.dat',Qt.EditRole)
     dlg.grab().save('iso.png')
 
-    assert len(rows)==2 and all(r[0]=='2.5MIB' for r in rows)
+    assert len(rows)==2 and all(r[0]=='3.5MIB' for r in rows)
     worker=iso.Writer()
     worker.jobs=iso.jobs_for(src,w.files,rows,dlg.model.paths,'备份',-1,out)
     worker.done.connect(print)
@@ -36,12 +36,13 @@ with tempfile.TemporaryDirectory() as tmp:
     a.processEvents()
     assert len(worker.completed)==2
     for k,target in enumerate(worker.completed):
-        assert target.stat().st_size<=2621440
+        assert target.stat().st_size<=3670016
         assert target.stem.encode('utf-16be') in target.read_bytes()
+        assert b'*OSTA UDF Compliant::2.50' in subprocess.check_output([r'C:\Program Files\7-Zip-Zstandard\7z.exe','l',str(target)])
         ext=out/str(k)
         subprocess.run([r'C:\Program Files\7-Zip-Zstandard\7z.exe','x',str(target),'-o'+str(ext)],check=True,stdout=subprocess.PIPE)
         for x in rows[k][3]:
-            assert (src/w.files[x][0]).read_bytes()==(ext/dlg.model.paths[x]).read_bytes()
+            assert (src/w.files[x][0]).read_bytes()==(ext/'data'/dlg.model.paths[x]).read_bytes()
     print('ISO round trip OK')
 
 

@@ -11,6 +11,9 @@ from PyQt5.QtWidgets import (
 )
 import disc_planner as dp
 from iso_gui import IsoDialog
+from iso_import import Importer
+from PyQt5.QtWidgets import QProgressDialog
+from disc_picker import Picker
 
 
 def amount(n):
@@ -33,6 +36,18 @@ def calculate(folder, stock, goal, reserve, modes, seconds, weights, check, dm=F
         preference = [choices.index(m) for m in media]
     else:
         media = dp.inventory(stock, reserve, goal, dm) if isinstance(stock, str) else [stock]
+    if reserve is None:
+        # Each volume carries the complete searchable set and its own checks.
+        # Use spare room in the base margin before taking extra sectors.
+        estimate = 16*1024 + sum(170+4*len(name.encode('utf-8')) for name,_,_ in files)
+        def adjusted(row):
+            raw,usable,count,price,key = row
+            spare = max(0,raw-usable*dp.SECTOR-1700*1024)
+            extra = max(0,estimate-spare+dp.SECTOR-1)//dp.SECTOR
+            return raw,usable-extra,count,price,key
+        media = [adjusted(m) for m in media]
+        if media[-1][1]<=0:
+            raise ValueError('目录索引估算超出盘型可用容量，请调整盘型或分批归档。')
     cap = media[0][1]
     if max(w) > cap:
         name, n, _ = files[w.index(max(w))]
@@ -175,6 +190,7 @@ class Result(QWidget):
     def __init__(self, files, status, rows):
         super().__init__()
         self.rows = rows
+        self.attachments=[{} for _ in rows]
         layout = QVBoxLayout(self)
         summary = label(status)
         summary.setWordWrap(True)
@@ -236,9 +252,11 @@ class Window(QWidget):
         line.setContentsMargins(0,0,0,0)
         self.path = QLineEdit()
         self.path.setAcceptDrops(False)
-        self.path.setPlaceholderText('拖入文件夹，或粘贴源目录路径')
+        self.path.setPlaceholderText('拖入文件夹或 ISO，也可粘贴源目录路径')
         line.addWidget(self.path)
         line.addWidget(button('选择文件夹',self.browse))
+        line.addWidget(button('导入 ISO',self.import_iso))
+        self.import_task=None
         layout.addWidget(self.source)
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -253,7 +271,7 @@ class Window(QWidget):
         side.setContentsMargins(16,16,16,16)
         side.setSpacing(12)
         side.addWidget(label('光盘设置'))
-        self.kind = combo(['单一盘型','混合库存','智能分盘'])
+        self.kind = combo(['单一盘型','混合库存','智能分盘','拖放选盘'])
         side.addWidget(self.kind)
         stack = QStackedWidget()
         side.addWidget(stack)
@@ -263,6 +281,13 @@ class Window(QWidget):
         stack.addWidget(mixed)
         smart = QWidget()
         stack.addWidget(smart)
+        drag_page = QWidget()
+        stack.addWidget(drag_page)
+        drag_form = QVBoxLayout(drag_page)
+        drag_form.setContentsMargins(0,0,0,0)
+        drag_form.addWidget(label('按已选库存智能分盘'))
+        drag_form.addWidget(label('先少用盘，再减少空余。条件相同时，\n优先使用排在上面的盘型。','muted'))
+        drag_form.addWidget(button('调整已选光盘',self.edit_discs))
         smart_form = QVBoxLayout(smart)
         smart_form.setContentsMargins(0,0,0,0)
         smart_form.addWidget(label('盘型优先顺序（从左到右）','muted'))
@@ -356,8 +381,12 @@ class Window(QWidget):
         center.addWidget(self.busy,0,Qt.AlignCenter)
         center.addStretch()
         self.pages.addWidget(empty)
+        self.picker = Picker(disc(48))
         self.tabs = QTabWidget()
         self.pages.addWidget(self.tabs)
+        self.pages.addWidget(self.picker)
+        self.picker.changed.connect(self.clear)
+        self.dm.toggled.connect(self.picker.refresh_catalog)
         self.tabs.currentChanged.connect(self.sync)
         layout.addWidget(label('按 2,048 字节扇区对齐。预设容量仅供参考，刻录前请核对实际可用空间和映像大小。','muted'))
         self.worker = Worker(self)
@@ -372,6 +401,14 @@ class Window(QWidget):
             field.valueChanged.connect(self.clear)
         for field in (self.check,self.dm):
             field.toggled.connect(self.clear)
+
+        self.kind.setCurrentIndex(3)
+
+    def edit_discs(self):
+        self.pages.setCurrentWidget(self.picker)
+        self.summary.setText('拖放选盘')
+        self.save.setEnabled(False)
+        self.iso.setEnabled(False)
 
     def show_bd(self):
         rows = ''.join(f'<tr><td>{key}</td><td>{amount(dp.capacity(key))}</td>'
@@ -406,11 +443,18 @@ class Window(QWidget):
     def dragEnterEvent(self, e):
         if not self.worker.isRunning() and e.mimeData().hasUrls() and len(e.mimeData().urls()) == 1:
             path = e.mimeData().urls()[0].toLocalFile()
-            if path and Path(path).is_dir():
+            if path and (Path(path).is_dir() or path.lower().endswith('.iso')):
                 e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.path.setText(e.mimeData().urls()[0].toLocalFile())
+        if not e.mimeData().hasUrls():
+            e.ignore()
+            return
+        path=e.mimeData().urls()[0].toLocalFile()
+        if path.lower().endswith('.iso') and Path(path).is_file():
+            self.import_iso(paths=[path])
+        else:
+            self.path.setText(path)
         e.acceptProposedAction()
 
     def browse(self):
@@ -418,8 +462,51 @@ class Window(QWidget):
         if folder:
             self.path.setText(folder)
 
+    def import_iso(self,checked=False,paths=None):
+        if self.import_task is not None:
+            return
+        if not paths:
+            paths,_=QFileDialog.getOpenFileNames(self,'导入数据 ISO · 一份镜像对应一张盘','','ISO 镜像 (*.iso)')
+        if not paths:
+            return
+        task=Importer(self,paths)
+        self.import_task=task
+        self.import_progress=QProgressDialog('正在读取 ISO 到临时目录…','取消',0,0,self)
+        self.import_progress.setWindowTitle('导入 ISO')
+        self.import_progress.setMinimumWidth(480)
+        self.import_progress.setWindowModality(Qt.WindowModal)
+        self.import_progress.canceled.connect(task.requestInterruption)
+        task.progress.connect(self.import_progress.setLabelText)
+        task.finished.connect(self.import_done)
+        self.import_progress.show()
+        task.start()
+
+    def import_done(self):
+        task=self.import_task
+        canceled=self.import_progress.wasCanceled()
+        self.import_progress.reset()
+        self.import_progress.deleteLater()
+        try:
+            if canceled:
+                return
+            if task.error:
+                QMessageBox.warning(self,'无法导入',task.error)
+                return
+            dlg=IsoDialog(self,task.result[2],task.result)
+            dlg.setWindowTitle('导入 ISO · 编辑后另存为 UDF 2.50 数据镜像')
+            dlg.exec_()
+            dlg.deleteLater()
+        finally:
+            if task.workspace:
+                task.workspace.cleanup()
+            task.deleteLater()
+            self.import_task=None
+
     def open_iso(self):
-        dlg = IsoDialog(self,self.tabs.currentWidget().rows)
+        page=self.tabs.currentWidget()
+        dlg = IsoDialog(self,page.rows)
+        dlg.folders=page.attachments
+        dlg.show_folders()
         dlg.exec_()
         dlg.deleteLater()
 
@@ -436,6 +523,8 @@ class Window(QWidget):
             self.tabs.removeTab(0)
             page.deleteLater()
         self.files = []
+        if self.kind.currentIndex()==3:
+            self.edit_discs()
 
     def start(self):
         folder = self.path.text().strip().strip('"')
@@ -444,11 +533,20 @@ class Window(QWidget):
             folder = self.path.text().strip()
             if not folder:
                 return
+        if folder.lower().endswith('.iso') and Path(folder).is_file():
+            self.import_iso(paths=[str(Path(folder).resolve())])
+            return
         try:
             reserve = dp.parse_reserve(self.reserve.text())
             goal = ('count','capacity','cost')[self.goal.currentIndex()]
             dm = self.dm.isChecked() and self.dm.isEnabled()
-            if self.kind.currentIndex()==2:
+            if self.kind.currentIndex()==3:
+                goal = 'smart'
+                stock = self.picker.spec()
+                if not stock:
+                    raise ValueError('请先拖入或双击添加光盘。')
+                dp.smart_stock(stock,reserve,dm)
+            elif self.kind.currentIndex()==2:
                 goal = 'smart'
                 stock = self.priority.text()
                 dp.smart_stock(stock,reserve,dm)
@@ -468,6 +566,7 @@ class Window(QWidget):
         self.worker.args = (folder,stock,goal,reserve,modes,self.seconds.value(),
                             False,self.check.isChecked(),dm)
         self.clear()
+        self.pages.setCurrentIndex(0)
         self.panel.setEnabled(False)
         self.source.setEnabled(False)
         self.tip.setText('正在扫描并计算分盘方案…')
@@ -475,6 +574,8 @@ class Window(QWidget):
         self.worker.start()
 
     def unlock(self):
+        if self.kind.currentIndex()==3 and not self.tabs.count():
+            self.edit_discs()
         self.panel.setEnabled(True)
         self.source.setEnabled(True)
         self.busy.hide()
@@ -484,6 +585,10 @@ class Window(QWidget):
         QMessageBox.warning(self,'无法完成分盘',text)
 
     def closeEvent(self, e):
+        if self.import_task is not None:
+            self.import_task.requestInterruption()
+            e.ignore()
+            return
         if self.worker.isRunning():
             self.tip.setText("计算结束后将自动退出")
             self.worker.finished.connect(self.close)
@@ -497,7 +602,7 @@ class Window(QWidget):
         for mode,status,rows in plans:
             page = Result(self.files,status,rows)
             self.tabs.addTab(page, MODES[mode]+(f'   {len(rows)} 张' if rows else ''))
-        if self.kind.currentIndex()==2:
+        if self.kind.currentIndex() in (2,3):
             def score(i):
                 rows = plans[i][2]
                 return (not rows,len(rows),sum(r[2] for r in rows))

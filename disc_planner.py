@@ -88,7 +88,7 @@ def planning_weights(files, reserve):
     if reserve is not None:
         return [f[2] for f in files]
     # UDF file entries, directory entries and directory streams. Spread the
-    # small name records over sectors. Final image size is checked by IMAPI.
+    # small name records over sectors. Image size is checked before streaming.
     dirs = set()
     weights = []
     pending = 0
@@ -103,7 +103,8 @@ def planning_weights(files, reserve):
                 pending += 48 + len(part)*2
         pending += 48 + len(name.rsplit('/',1)[-1])*2
         blocks,pending = divmod(pending,SECTOR)
-        weights.append(sectors+extra+blocks)
+        # UDF 2.50 mirrors the metadata partition.
+        weights.append(sectors+2*(extra+blocks))
     return weights
 
 

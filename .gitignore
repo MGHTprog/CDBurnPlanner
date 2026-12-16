@@ -13,3 +13,6 @@ IsoWriter.exe
 release_smart/
 release_bd/
 release_auto/
+release_udf/
+release_index/
+release_import/

@@ -6,6 +6,7 @@ a=QApplication([])
 a.setStyle('Fusion')
 a.setStyleSheet(gui.STYLE)
 w=gui.Window()
+w.kind.setCurrentIndex(0)
 assert gui.dp.capacity('DVD-R')==gui.dp.capacity('DVD+R')
 with tempfile.TemporaryDirectory() as tmp:
     out=Path(tmp)
@@ -37,9 +38,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for k,target in enumerate(worker.completed):
         assert target.stat().st_size<=3145728
         assert target.stem.encode('utf-16be') in target.read_bytes()
+        assert b'*OSTA UDF Compliant::2.50' in subprocess.check_output([r'C:\Program Files\7-Zip-Zstandard\7z.exe','l',str(target)])
         ext=out/str(k)
         subprocess.run([r'C:\Program Files\7-Zip-Zstandard\7z.exe','x',str(target),'-o'+str(ext)],check=True,stdout=subprocess.PIPE)
         for x in rows[k][3]:
-            assert (src/w.files[x][0]).read_bytes()==(ext/dlg.model.paths[x]).read_bytes()
+            assert (src/w.files[x][0]).read_bytes()==(ext/'data'/dlg.model.paths[x]).read_bytes()
     print('ISO round trip OK')
 

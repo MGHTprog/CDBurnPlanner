@@ -16,6 +16,7 @@ a=gui.QApplication([])
 a.setStyle('Fusion')
 a.setStyleSheet(gui.STYLE)
 w=gui.Window()
+w.kind.setCurrentIndex(0)
 w.dm.setChecked(True)
 w.grab().save('bd.png')
 with tempfile.TemporaryDirectory() as folder:
@@ -32,7 +33,7 @@ with tempfile.TemporaryDirectory() as folder:
         a.exec_()
         rows=w.tabs.currentWidget().rows
         key=rows[0][0]
-        assert rows[0][2]==dp.capacity(key,True)-dp.base_reserve(dp.capacity(key,True),None)-2048
+        assert rows[0][2]==dp.capacity(key,True)-dp.base_reserve(dp.capacity(key,True),None)-4096
         jobs=iso_gui.jobs_for(root,w.files,rows,['sample'],'TEST',-1,root)
         assert jobs[0][2]==dp.capacity(key,True)//2048
         w.dm.setChecked(False)

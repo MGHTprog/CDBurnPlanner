@@ -5,6 +5,7 @@ a=gui.QApplication([])
 a.setStyle('Fusion')
 a.setStyleSheet(gui.STYLE)
 w=gui.Window()
+w.kind.setCurrentIndex(0)
 w.grab().save('initial.png')
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)

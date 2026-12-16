@@ -7,6 +7,7 @@ a=gui.QApplication([])
 a.setStyle('Fusion')
 a.setStyleSheet(gui.STYLE)
 w=gui.Window()
+w.kind.setCurrentIndex(0)
 for kind,margin in [('CD',2),('DVD±R',4),('DVD-RAM',4),('DVD-9',8),('BD128',64)]:
     assert dp.base_reserve(dp.capacity(kind),None)==margin*mib
     assert dp.base_reserve(dp.capacity(kind),123)==123
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
     w.path.setText(str(src))
     for kind in ['CD','DVD±R']:
         raw=dp.capacity(kind)
-        size=raw-dp.base_reserve(raw,None)-2048
+        size=raw-dp.base_reserve(raw,None)-4096
         with (src/'data.bin').open('wb') as f:
             f.truncate(size)
         w.cap.setCurrentText(kind)
