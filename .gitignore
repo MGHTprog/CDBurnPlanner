@@ -1,0 +1,15 @@
+.builddeps/
+__pycache__/
+build/
+dist/
+*.spec
+*.log
+*.png
+build_dir/
+release/
+.isotest/
+*.iso
+IsoWriter.exe
+release_smart/
+release_bd/
+release_auto/
