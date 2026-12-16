@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (
 import disc_planner as dp
 from iso_gui import IsoDialog
 from iso_import import Importer
+from direct_gui import open_direct
 from PyQt5.QtWidgets import QProgressDialog
 from disc_picker import Picker
 
@@ -255,7 +256,8 @@ class Window(QWidget):
         self.path.setPlaceholderText('拖入文件夹或 ISO，也可粘贴源目录路径')
         line.addWidget(self.path)
         line.addWidget(button('选择文件夹',self.browse))
-        line.addWidget(button('导入 ISO',self.import_iso))
+        line.addWidget(button('打开 ISO · 原样编辑',lambda:open_direct(self)))
+        line.addWidget(button('导入并重建',self.import_iso))
         self.import_task=None
         layout.addWidget(self.source)
         body = QHBoxLayout()
@@ -452,7 +454,7 @@ class Window(QWidget):
             return
         path=e.mimeData().urls()[0].toLocalFile()
         if path.lower().endswith('.iso') and Path(path).is_file():
-            self.import_iso(paths=[path])
+            open_direct(self,path)
         else:
             self.path.setText(path)
         e.acceptProposedAction()
@@ -493,6 +495,7 @@ class Window(QWidget):
                 QMessageBox.warning(self,'无法导入',task.error)
                 return
             dlg=IsoDialog(self,task.result[2],task.result)
+            dlg.originals=task.originals
             dlg.setWindowTitle('导入 ISO · 编辑后另存为 UDF 2.50 数据镜像')
             dlg.exec_()
             dlg.deleteLater()
@@ -534,7 +537,7 @@ class Window(QWidget):
             if not folder:
                 return
         if folder.lower().endswith('.iso') and Path(folder).is_file():
-            self.import_iso(paths=[str(Path(folder).resolve())])
+            open_direct(self,folder)
             return
         try:
             reserve = dp.parse_reserve(self.reserve.text())

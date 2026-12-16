@@ -6,6 +6,7 @@ file data uses partition 0, directory and ICB addresses use metadata map 1.
 import binascii
 from datetime import datetime, timezone
 from pathlib import Path
+from stat import S_ISREG
 from struct import pack, pack_into
 from uuid import uuid4
 
@@ -142,8 +143,10 @@ def entry(loc,kind,uid,stamp,start,size,links=1):
 
 
 class Image:
-    def __init__(self,label,files,limit,cancel=lambda:False):
+    def __init__(self,label,files,limit,cancel=lambda:False,layout=None,report=None):
         self.cancel = cancel
+        self.report = report
+        files = list(files)
         self.stamp = timestamp(datetime.now(timezone.utc))
         self.label = label
         self.volume = dstring(label,128)
@@ -151,7 +154,9 @@ class Image:
         root = Node('',None,0)
         self.nodes = [root]
         self.files = []
-        for source,path,expected in files:
+        for i,(source,path,expected) in enumerate(files):
+            if report:
+                report('检查源文件',i+1,len(files),path)
             self.check()
             parent = root
             parts = path.split('/')
@@ -169,14 +174,17 @@ class Image:
                     raise ValueError('镜像内路径冲突：'+path)
                 parent = node
             info = node.source.stat()
-            if info.st_size!=expected or not node.source.is_file():
+            if info.st_size!=expected or not S_ISREG(info.st_mode):
                 raise ValueError('源文件已变化，请重新分盘：'+str(source))
             node.size, node.modified = expected,info.st_mtime_ns
             self.files.append(node)
 
         # First pass assigns partition-relative locations, without loading file data.
         cursor = 2
-        for node in self.nodes:
+        for i,node in enumerate(self.nodes):
+            self.check()
+            if report:
+                report('分配 UDF 扇区',i+1,len(self.nodes),node.name)
             node.icb = cursor
             cursor += 1
             if node.source is None:
@@ -188,9 +196,22 @@ class Image:
         self.meta = align(cursor,UNIT)
         if self.meta*BLOCK>=1<<30:
             raise ValueError('元数据超过当前单分区上限，请减少单盘文件数量')
+        self.first = START+UNIT+self.meta
+        self.stop = (limit-288-UNIT-self.meta)//UNIT*UNIT
+        self.signature = (limit,tuple((path,size) for _,path,size in files))
+        if layout and (layout[0]!=self.signature or len(layout[1])!=len(files)):
+            raise ValueError('盘型、文件或索引已变化，请重新编辑 LBA 或清除布局。')
+        # Keep manifest indices stable for checksums while writing in LBA order.
+        self.order = list(range(len(files)))
+        if layout:
+            self.order.sort(key=lambda i:layout[1][i] if self.files[i].size else 0)
         cursor = UNIT+self.meta
-        for node in self.files:
-            node.start = cursor
+        for i in self.order:
+            node = self.files[i]
+            node.start = layout[1][i]-START if layout and node.size else cursor
+            if not isinstance(node.start,int) or node.start<cursor:
+                raise ValueError('文件 LBA 重叠或侵入元数据区：'+files[i][1])
+            cursor = node.start
             cursor += sectors(node.size)
         self.mirror = align(cursor,UNIT)
         self.partition = self.mirror+UNIT+self.meta
@@ -268,8 +289,10 @@ class Image:
         put(fs,400,address(BLOCK,2)+DOMAIN)
         yield tag(fs,256,0).ljust(BLOCK,b'\0')
         yield tag(bytearray(512),8,1).ljust(BLOCK,b'\0')
-        for n in self.nodes:
+        for i,n in enumerate(self.nodes):
             self.check()
+            if self.report:
+                self.report('写入备用目录' if base else '写入主目录',i+1,len(self.nodes),n.name)
             if n.source is None:
                 links = 1+sum(c.source is None for c in n.children.values())
                 if links>65535:
@@ -287,13 +310,29 @@ class Image:
                 raise ValueError('UDF 扇区位置不一致')
             out.write(bytes(gap))
         self.check()
+        total = self.blocks*BLOCK
         out.write(self.header())
+        progress(out.tell(),total)
         for chunk in self.metadata(0):
             out.write(chunk)
+            progress(out.tell(),total)
         pad_to(START+UNIT+self.meta)
-        total = self.blocks*BLOCK
-        for index,node in enumerate(self.files):
+        for seq,index in enumerate(self.order,1):
+            node = self.files[index]
             self.check()
+            gap = (START+node.start)*BLOCK-out.tell()
+            if gap and self.report:
+                self.report('填充 LBA 空隙',seq,len(self.order),node.name)
+            while gap>0:
+                self.check()
+                count = min(gap,4*1024*1024)
+                out.write(bytes(count))
+                gap -= count
+                progress(out.tell(),total)
+            if gap<0:
+                raise ValueError('文件 LBA 与写入位置不一致')
+            if self.report:
+                self.report('写入文件',seq,len(self.order),node.name)
             with node.source.open('rb') as src:
                 left = node.size
                 while left:
@@ -313,6 +352,7 @@ class Image:
         pad_to(START+self.mirror)
         for chunk in self.metadata(self.mirror):
             out.write(chunk)
+            progress(out.tell(),total)
         pad_to(self.backup)
         tail = bytearray(288*BLOCK)
         put(tail,0,self.vds(self.backup))

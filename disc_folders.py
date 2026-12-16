@@ -7,7 +7,7 @@ import disc_planner as dp
 NAMES=('par','dupe','tool')
 
 
-def collect(paths):
+def collect(paths,report=None):
     entries=[]
     for name in NAMES:
         if not paths.get(name):
@@ -15,7 +15,10 @@ def collect(paths):
         root=Path(paths[name]).expanduser().resolve(strict=True)
         if not root.is_dir():
             raise ValueError(f'{name} 请选择文件夹')
-        for rel,size,_ in dp.scan(root):
+        on_file=(lambda n,path:report('扫描附加目录',n,0,path)) if report else None
+        for i,(rel,size,_) in enumerate(dp.scan(root,on_file=on_file),1):
+            if report:
+                report('核对附加目录',i,0,rel)
             src=root/rel
             if not src.resolve().is_relative_to(root):
                 raise ValueError(f'附加文件指向目录之外：{src}')

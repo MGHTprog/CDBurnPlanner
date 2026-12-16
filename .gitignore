@@ -16,3 +16,7 @@ release_auto/
 release_udf/
 release_index/
 release_import/
+release_lba/
+release_lba_fix/
+release_output_fix/
+release_direct/

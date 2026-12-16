@@ -125,7 +125,7 @@ def natural(name):
     return [int(x) if x.isdigit() else x for x in re.split(r'([0-9]+)', name.casefold())]
 
 
-def scan(root, weights=False, check_shards=False):
+def scan(root, weights=False, check_shards=False, on_file=None):
     files, groups = [], {}
     def fail(error):
         raise error
@@ -134,6 +134,8 @@ def scan(root, weights=False, check_shards=False):
             if (Path(base) / d).is_symlink():
                 raise ValueError(f'发现目录链接，请改用实际目录或独立副本 {Path(base)/d}')
         for name in names:
+            if on_file:
+                on_file(len(files)+1,name)
             p = Path(base) / name
             if weights and not name.lower().endswith('.safetensors'):
                 continue

@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt5.QtCore import QThread,pyqtSignal
 import disc_planner as dp
 from disc_folders import NAMES
+from iso_positions import original_lbas
 
 
 def find_reader():
@@ -30,6 +31,7 @@ class Importer(QThread):
         self.workspace=None
         self.error=''
         self.result=None
+        self.originals={}
 
     def execute(self,cmd):
         with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
@@ -85,11 +87,16 @@ class Importer(QThread):
                         raw=int(meta.get('capacity_bytes') or dp.capacity(media))
                     except (ValueError,AttributeError,TypeError):
                         pass
+                starts=original_lbas(iso,self.isInterruptionRequested)
+                self.originals[i]={}
                 extras={name:str(root/name) for name in NAMES if (root/name).is_dir()}
                 folders.append(extras)
                 group=[]
                 for rel,size,blocks in dp.scan(root):
                     first=rel.split('/')[0]
+                    dest=rel if known or first in extras else 'data/'+rel
+                    if rel.casefold() in starts:
+                        self.originals[i][dest.casefold()]=starts[rel.casefold()]
                     if first in extras:
                         continue
                     if known and (first=='_INDEX' or rel in ('autorun.inf','disc.ico')):
