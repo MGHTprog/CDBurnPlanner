@@ -23,6 +23,12 @@
 
 test_picker.py 测试拖放选盘，test_udf.py 测试多目录镜像，test_gui.py 测试分盘，test_iso.py 测试镜像回读，后者需要根据本机安装位置设置 7z.exe 路径。
 
+## 许可证与再分发
+
+原创程序和素材版权 © 2026 MGHTprog，采用 [GNU General Public License v3.0 only（GPL-3.0-only）](LICENSE)，不自动授权使用 GPL 的后续版本。第三方组件仍适用各自的许可；例如 PyQt5 在 [GPL v3 或商业许可](https://www.riverbankcomputing.com/static/Docs/PyQt5/introduction.html#license) 下提供。
+
+分发便携版时，应保留项目和捆绑组件的许可与版权声明，并按适用条款向接收者提供与该二进制对应的完整源码及构建所需脚本。此处的源码许可声明不更换已发布的 ZIP，也不证明旧 ZIP 已附齐这些材料。
+
 ## 智能分盘
 
 在光盘设置下选择“智能分盘”。按盘数最少、总空余最少、盘型优先顺序依次比较。顺序方案保留文件顺序，必要时调整盘型顺序。两种方案对比时，自动选中盘数更少、同盘数下总容量更小的可行方案。超时会标注未确认最优。
